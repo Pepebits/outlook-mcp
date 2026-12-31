@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.1] - 2026-12-31
+
 ### Fixed
 
 - A message with a malformed `mailto:` in its `List-Unsubscribe` header no longer makes `mail_digest`, `find_newsletters`, `get_unsubscribe_info` or `unsubscribe` fail; the bad link is ignored.
