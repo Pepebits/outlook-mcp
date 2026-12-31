@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A message with a malformed `mailto:` in its `List-Unsubscribe` header no longer makes `mail_digest`, `find_newsletters`, `get_unsubscribe_info` or `unsubscribe` fail; the bad link is ignored.
+- When Microsoft Graph rejects the access token, the server requests a new one and retries once, and `login` no longer answers `signed_in` with the rejected token.
+- Uploads of large attachments retry a chunk after a network error or timeout, not only after a 429 or 5xx.
+- `logout` and `download_attachment` are no longer announced as read-only (`readOnlyHint`), because they delete the local session and can overwrite local files. Both stay available in read-only mode.
+
 ## [2.0.0] - 2026-11-16
 
 ### Security

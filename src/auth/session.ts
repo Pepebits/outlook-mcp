@@ -30,12 +30,14 @@ export class AuthSession {
   private abort?: AbortController;
   private cached?: AccessToken;
   private inflight?: Promise<AccessToken>;
+  /** Set when Graph rejected the token: MSAL would otherwise hand out the same one from its own cache. */
+  private forceRefresh = false;
 
   constructor(
     private cfg: Config,
     private readonly now: () => number = Date.now,
-    private readonly fetchToken: (pca: PublicClientApplication) => Promise<AccessToken> = (pca) =>
-      getAccessTokenResult(pca, cfg, { interactive: false }),
+    private readonly fetchToken: (pca: PublicClientApplication, forceRefresh: boolean) => Promise<AccessToken> = (pca, forceRefresh) =>
+      getAccessTokenResult(pca, cfg, { interactive: false, forceRefresh }),
   ) {
     this.pca = createPca(cfg);
   }
@@ -48,11 +50,13 @@ export class AuthSession {
     const c = this.cached;
     if (c && c.expiresAt !== undefined && c.expiresAt - REFRESH_MARGIN_MS > this.now()) return c.token;
     if (!this.inflight) {
-      const p = this.fetchToken(this.pca);
+      const p = this.fetchToken(this.pca, this.forceRefresh);
       this.inflight = p;
       p.then(
         (t) => {
-          if (this.inflight === p) this.cached = t;
+          if (this.inflight !== p) return;
+          this.cached = t;
+          this.forceRefresh = false;
         },
         () => undefined,
       ).finally(() => {
@@ -62,10 +66,21 @@ export class AuthSession {
     return (await this.inflight).token;
   };
 
+  /**
+   * Called when Graph answers 401 for `token`: the next getToken() asks Microsoft for a new one. Ignored
+   * when the token was already replaced, so late 401s of concurrent requests do not discard a fresh token.
+   */
+  invalidateToken = (token: string): void => {
+    if (this.cached?.token !== token) return;
+    this.cached = undefined;
+    this.forceRefresh = true;
+  };
+
   /** Forget the in-memory token (after sign-in or sign-out). */
   private resetToken() {
     this.cached = undefined;
     this.inflight = undefined;
+    this.forceRefresh = false;
   }
 
   async status(): Promise<LoginState> {

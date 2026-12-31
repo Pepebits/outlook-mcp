@@ -17,6 +17,8 @@ export interface GraphClientOptions {
   timeoutMs?: number;
   /** Reject every non-GET request before it is sent (read-only mode, ADR 0001). */
   readOnly?: boolean;
+  /** Told which token Graph rejected with a 401; the request is then retried once with a new token. */
+  onUnauthorized?: (token: string) => void;
 }
 
 /** Throttling is always safe to retry: Graph did not process the request. */
@@ -34,6 +36,7 @@ export class GraphClient {
   private readonly maxRetries: number;
   private readonly timeoutMs: number;
   private readonly readOnly: boolean;
+  private readonly onUnauthorized?: (token: string) => void;
   private readonly origin: string;
   private readonly basePath: string;
 
@@ -47,6 +50,7 @@ export class GraphClient {
     this.maxRetries = opts.maxRetries ?? 4;
     this.timeoutMs = opts.timeoutMs ?? 60_000;
     this.readOnly = opts.readOnly ?? false;
+    this.onUnauthorized = opts.onUnauthorized;
     const b = new URL(base);
     this.origin = b.origin;
     this.basePath = b.pathname.replace(/\/+$/, '');
@@ -104,9 +108,11 @@ export class GraphClient {
     }
     const url = this.buildUrl(pathOrUrl, opts.query);
     const idempotent = readsOnly || IDEMPOTENT.has(m);
+    let reauthenticated = false;
     for (let attempt = 0; ; attempt++) {
+      const token = await this.getToken();
       const headers: Record<string, string> = {
-        Authorization: `Bearer ${await this.getToken()}`,
+        Authorization: `Bearer ${token}`,
         Accept: 'application/json',
         ...opts.headers,
       };
@@ -127,6 +133,15 @@ export class GraphClient {
           continue;
         }
         throw new NetworkError(err, m);
+      }
+      if (res.status === 401 && this.onUnauthorized) {
+        this.onUnauthorized(token);
+        // Safe for every method: Graph rejected the request before processing it.
+        if (!reauthenticated) {
+          reauthenticated = true;
+          attempt--; // does not use up a throttling / network retry
+          continue;
+        }
       }
       const retryable = res.status === THROTTLED || (idempotent && RETRY_IF_IDEMPOTENT.has(res.status));
       if (retryable && attempt < this.maxRetries) {
@@ -161,7 +176,7 @@ export class GraphClient {
   }
 }
 
-function describeNetworkError(err: unknown): string {
+export function describeNetworkError(err: unknown): string {
   if (err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError')) return 'timed out';
   const cause = (err as { cause?: { code?: string; message?: string } })?.cause;
   return cause?.code ?? cause?.message ?? (err instanceof Error ? err.message : String(err));

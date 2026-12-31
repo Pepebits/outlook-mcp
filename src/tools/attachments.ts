@@ -37,8 +37,9 @@ export const attachmentTools: ToolDef[] = [
       path: z.string().optional().describe('File name or relative path inside the download directory'),
       overwrite: z.boolean().optional(),
     },
-    // Writes only to the local filesystem, never to the mailbox.
+    // Writes only to the local filesystem, never to the mailbox, so it stays available in read-only mode.
     mutating: false,
+    changesLocalState: true,
     async handler(a, { graph, cfg }) {
       const base = `/me/messages/${encodeURIComponent(a.messageId)}/attachments/${encodeURIComponent(a.attachmentId)}`;
       let target = a.path;

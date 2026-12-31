@@ -76,12 +76,12 @@ export function isNetworkFailure(err: unknown): boolean {
 export async function getAccessTokenResult(
   pca: PublicClientApplication,
   cfg: Config,
-  opts: { interactive: boolean },
+  opts: { interactive: boolean; forceRefresh?: boolean },
 ): Promise<AccessToken> {
   const account = await getFirstAccount(pca);
   if (account) {
     try {
-      const res = await pca.acquireTokenSilent({ account, scopes: cfg.scopes });
+      const res = await pca.acquireTokenSilent({ account, scopes: cfg.scopes, forceRefresh: opts.forceRefresh ?? false });
       if (res?.accessToken) return { token: res.accessToken, expiresAt: res.expiresOn?.getTime() };
     } catch (err) {
       log.debug(`silent token acquisition failed: ${(err as Error).name}`);

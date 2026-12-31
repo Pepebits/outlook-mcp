@@ -30,6 +30,8 @@ export interface ToolDef {
   schema: z.ZodRawShape;
   /** True when the tool changes mailbox state (send, move, delete, ...). */
   mutating: boolean;
+  /** True when the tool leaves the mailbox alone but removes or overwrites local state, so it is not announced as read-only. */
+  changesLocalState?: true;
   /** Mutating tools are destructive unless marked false (reversible or additive changes). */
   destructive?: false;
   /** True when the tool reaches people or hosts outside the mailbox (sending mail, unsubscribe requests). */
@@ -60,9 +62,10 @@ export function withErrorHandling(def: ToolDef, ctx: ToolContext) {
 
 /** MCP tool annotations, so clients can tell read-only tools from destructive ones. */
 export function toolAnnotations(def: ToolDef) {
+  const changes = def.mutating || def.changesLocalState === true;
   return {
-    readOnlyHint: !def.mutating,
-    ...(def.mutating ? { destructiveHint: def.destructive ?? true } : {}),
+    readOnlyHint: !changes,
+    ...(changes ? { destructiveHint: def.destructive ?? true } : {}),
     openWorldHint: def.openWorld ?? false,
   };
 }

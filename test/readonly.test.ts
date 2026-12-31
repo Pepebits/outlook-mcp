@@ -59,5 +59,8 @@ describe('tool annotations', () => {
     expect(ann('mark_read')).toMatchObject({ readOnlyHint: false, destructiveHint: false });
     expect(ann('send_mail')).toMatchObject({ destructiveHint: true, openWorldHint: true });
     expect(ann('unsubscribe')).toMatchObject({ openWorldHint: true });
+    // Local side effects: not read-only for the client, yet still offered in read-only mode.
+    expect(ann('logout')).toMatchObject({ readOnlyHint: false, destructiveHint: true });
+    expect(ann('download_attachment')).toMatchObject({ readOnlyHint: false, destructiveHint: true });
   });
 });

@@ -72,6 +72,21 @@ describe('uploadFileInChunks', () => {
     expect(sleep).toHaveBeenCalledTimes(1);
   });
 
+  it('resends the same chunk after a network error, and gives up after 4 attempts', async () => {
+    const file = await tempFile('n.bin', 10);
+    const sleep = vi.fn(async () => {});
+    const f = vi.fn().mockRejectedValueOnce(new TypeError('fetch failed')).mockResolvedValue(new Response(null, { status: 201 }));
+    vi.stubGlobal('fetch', f);
+    await uploadFileInChunks('https://upload.test/s1', file, 10, { sleep });
+    expect(f.mock.calls.map((c) => c[1].headers['Content-Range'])).toEqual(['bytes 0-9/10', 'bytes 0-9/10']);
+    expect(sleep).toHaveBeenCalledTimes(1);
+
+    const down = vi.fn().mockRejectedValue(new TypeError('fetch failed', { cause: { code: 'ECONNRESET' } }));
+    vi.stubGlobal('fetch', down);
+    await expect(uploadFileInChunks('https://upload.test/s1', file, 10, { sleep })).rejects.toThrow(/ECONNRESET.*bytes 0-9/);
+    expect(down).toHaveBeenCalledTimes(4);
+  });
+
   it('gives up after repeated 5xx and fails fast on 4xx', async () => {
     let puts = stubUploads(() => 500);
     await expect(uploadFileInChunks('https://upload.test/s1', await tempFile('d.bin', 10), 10, { sleep: async () => {} })).rejects.toThrow(/HTTP 500/);
