@@ -13,7 +13,7 @@ A [Model Context Protocol](https://modelcontextprotocol.io) server that lets Cla
 
 ## 🔭 Overview
 
-`outlook-mcp` runs locally over stdio. It signs in with the **OAuth device code flow** (no client secret, no redirect URI), stores the refresh token in your OS keychain (or a local file only you can read), and talks to Microsoft Graph with plain `fetch`.
+`outlook-mcp` runs locally over stdio. It signs in with the **OAuth device code flow** (no client secret, no redirect URI), stores the refresh token in your OS keychain (or a local file in your user folder), and talks to Microsoft Graph with plain `fetch`.
 
 ## ✨ Features
 
@@ -23,7 +23,7 @@ A [Model Context Protocol](https://modelcontextprotocol.io) server that lets Cla
 - 🗂️ Move, mark read/unread, flag and delete messages, one at a time, in bulk (`ids`) or by search with a previewed `bulk_action`
 - 📰 Find newsletters, unsubscribe from them and block unwanted senders with inbox rules
 - 🔒 Read-only mode enforced at three layers: tools, Graph client and sign-in scopes
-- 🔁 Automatic retry with `Retry-After` / exponential backoff for throttling, without ever resending a request that may already have been processed
+- 🔁 Automatic retry with `Retry-After` / exponential backoff for throttling and network errors; a request that sends mail is never repeated if it may already have been processed
 - 🧾 Logs only to stderr; never logs tokens or message bodies
 
 ## 📋 Requirements
@@ -127,11 +127,11 @@ The refresh token is the most sensitive thing this server holds, so by default (
 | --- | --- | --- |
 | macOS | Keychain via the `security` CLI | Service `outlook-mcp`, account = the cache path. |
 | Linux | Secret Service via `secret-tool` (libsecret) | Used only if `secret-tool` is installed and a keyring is running; otherwise the file store is used. |
-| Windows and others | File | `~/.config/outlook-mcp/token-cache.json`, mode `0600`. |
+| Windows and others | File | `~/.config/outlook-mcp/token-cache.json`, mode `0600`. Windows does not apply Unix modes: there the file is protected only by the permissions of your user folder. |
 
-- **Migration:** if a cache file exists and the keychain is still empty, it is imported into the keychain and the file is deleted.
+- **Migration:** if a cache file exists and the keychain is still empty, or the file is newer than the keychain copy, it is imported into the keychain and the file is deleted.
 - **Fallback:** in `auto` mode, if the keychain cannot be used at runtime the server falls back to the file and logs a warning. `OUTLOOK_TOKEN_STORE=keychain` never falls back and fails instead; `file` never touches the keychain.
-- **Secrets stay out of process listings:** on Linux `secret-tool` reads the secret from stdin. `security add-generic-password` only accepts the password as a command-line argument (visible in `ps` to other local processes), so on macOS the commands are fed to `security -i` over stdin instead. That interface truncates lines at about 4 KB, so the cache is stored base64 encoded across a few small keychain items (`<account>#0`, `#1`, ...).
+- **Secrets stay out of process listings:** on Linux `secret-tool` reads the secret from stdin. `security add-generic-password` only accepts the password as a command-line argument (visible in `ps` to other local processes), so on macOS the commands are fed to `security -i` over stdin instead. That interface truncates lines at about 4 KB, so the cache is stored base64 encoded across a few small keychain items (`<account>#<write id>#0`, `#1`, ...), with a fresh id per write so a reader never sees a half-written cache.
 - `logout` (tool and CLI) removes the keychain entry as well as the file.
 - On macOS the first access from a different binary may show a Keychain prompt; click *Always Allow*.
 
@@ -155,6 +155,7 @@ By default `outlook-mcp` uses the shared **outlook-mcp** Azure app, which works 
    - 🔑 Expand the **OpenId permissions** group and tick `offline_access`.
 
    Then click **Add permissions**. No admin consent is needed for personal accounts.
+7. From the **Overview** page copy the **Application (client) ID**. This is your `OUTLOOK_CLIENT_ID`.
 
 | Scope | Used for |
 | --- | --- |
@@ -167,11 +168,12 @@ By default `outlook-mcp` uses the shared **outlook-mcp** Azure app, which works 
 > 💡 If you upgrade from 0.1.0, add `MailboxSettings.ReadWrite` in Azure and run `login` with `force: true` (or `npx -y @pepebits/outlook-mcp auth`) again.
 
 > 💡 The Azure portal may be shown in your language, so labels can differ slightly (e.g. *Administrar* -> *Autenticación* -> *Configuración*, *Permisos de OpenId*).
-7. From the **Overview** page copy the **Application (client) ID**. This is your `OUTLOOK_CLIENT_ID`.
 
 > 🏢 **Work or school accounts:** set `OUTLOOK_CLIENT_ID` to your app and `OUTLOOK_TENANT=organizations` (or your tenant GUID). Your organization may require **admin consent** for the mail permissions.
 
 ## 🧰 Tools reference
+
+**Mutating** means the tool changes your mailbox; those tools are not available in [read-only mode](#️-read-only-mode). `logout` and `download_attachment` do not touch the mailbox, but they delete the local session and can overwrite local files, so they are not announced to MCP clients as read-only and your client may ask for confirmation.
 
 | Tool | Mutating | Description |
 | --- | :---: | --- |
@@ -184,7 +186,7 @@ By default `outlook-mcp` uses the shared **outlook-mcp** Azure app, which works 
 | `get_message` | no | Full message with recipients, flags and body (`format` text, or html for the raw HTML; `maxChars`). |
 | `list_attachments` | no | Attachment metadata for a message. |
 | `download_attachment` | no | Save an attachment into `OUTLOOK_DOWNLOAD_DIR` (writes locally only; no overwrite unless `overwrite: true`). |
-| `send_mail` | yes | Send an email, optionally `from` an alias or SendAs identity (with `fromName`; Outlook.com may show the account name instead when `from` is the primary address) and with local attachments from `OUTLOOK_ATTACH_DIRS` up to 150 MB each (files beyond a shared ~3 MB inline budget go through an upload session; if an upload fails nothing is sent). |
+| `send_mail` | yes | Send an email, optionally `from` an alias or SendAs identity (with `fromName`; Outlook.com may show the account name instead when `from` is the primary address) and with local attachments from `OUTLOOK_ATTACH_DIRS` up to 150 MB each (files beyond a shared ~3 MB inline budget go through an upload session; if an upload fails nothing is sent). `saveToSentItems: false` skips the copy in Sent Items, but is refused when an attachment needs an upload session. |
 | `create_draft` | yes | Create a draft without sending. Same `from`, `fromName` and attachment rules as `send_mail`; failed uploads are reported and the draft is kept. |
 | `reply_message` | yes | Reply or reply-all (`replyAll`). |
 | `forward_message` | yes | Forward to new recipients. |
@@ -202,9 +204,9 @@ By default `outlook-mcp` uses the shared **outlook-mcp** Azure app, which works 
 | `delete_rule` | yes | Delete an inbox rule by id. |
 | `block_sender` | yes | Block `addresses` and/or `domains` with a rule that moves their future mail to Deleted Items. |
 
-**Bulk operations:** the tools marked "Accepts `id` or `ids`" take exactly one of the two. With `ids` they process up to 50 messages (a few at a time), never stop at the first error and return `{ results: [{ id, ok, ... | error }], succeeded, failed }`. With `id` the response is unchanged.
+**Bulk operations:** the tools marked "Accepts `id` or `ids`" take exactly one of the two. With `ids` they process up to 50 messages (a few at a time), never stop at the first error and return `{ results: [{ id, ok, ... | error }], succeeded, failed }`. With `id` they return that message's result directly, and a failure is a tool error.
 
-Well-known folder names accepted anywhere a folder id is expected: `inbox`, `drafts`, `sentitems`, `deleteditems`, `junkemail`, `archive`.
+Well-known folder names accepted anywhere a folder id is expected: `inbox`, `drafts`, `sentitems`, `deleteditems`, `junkemail`, `archive`, `outbox`. Aliases work too: `sent`, `deleted`, `trash`, `junk` and `spam`.
 
 ## 📬 Daily digest
 
@@ -243,22 +245,22 @@ Use either `query` (KQL, e.g. `from:shop.com hasattachments:true`) or the filter
 Set `OUTLOOK_READ_ONLY=true` for three layers of protection:
 
 1. Only the non-mutating tools are registered, so the client cannot call the others at all.
-2. The Graph client refuses every request other than GET before it is sent.
+2. The Graph client refuses every request other than GET before it is sent. The one exception is a JSON batch (`$batch`) made only of GET requests, which Graph requires to be a POST.
 3. Unless `OUTLOOK_SCOPES` is set, sign-in asks only for `User.Read Mail.Read MailboxSettings.Read offline_access`.
 
 A token cache created earlier keeps the scopes it was granted: run `logout` and sign in again so the token itself cannot write. Switching back to read-write needs a new sign-in too.
 
 ## 🛡️ Security
 
-- 🔑 The token cache is stored in the OS keychain when available (macOS Keychain, Linux Secret Service; see [Token storage](#️-token-storage)), otherwise in a local file with mode `0600` in a `0700` directory, written atomically.
+- 🔑 The token cache is stored in the OS keychain when available (macOS Keychain, Linux Secret Service; see [Token storage](#️-token-storage)), otherwise in a local file with mode `0600` in a `0700` directory (these modes have no effect on Windows), written atomically.
 - 🙅 No client secret exists: this is a public client using device code flow.
 - 🤐 Tokens and message bodies are never logged; MSAL PII logging is disabled.
 - 📥 Attachment downloads are confined to `OUTLOOK_DOWNLOAD_DIR`; path traversal and symlinks that lead outside it are rejected.
-- 📤 `send_mail` and `create_draft` only attach files inside `OUTLOOK_ATTACH_DIRS` (checked after resolving symlinks) and never hidden files such as `~/.ssh/*` or `.env`, so an injected instruction cannot mail out arbitrary local files.
+- 📤 `send_mail` and `create_draft` only attach files inside `OUTLOOK_ATTACH_DIRS` (checked after resolving symlinks) and never hidden files such as `~/.ssh/*` or `.env`, so an injected instruction cannot mail out files from elsewhere on your disk. By default that still leaves every non-hidden file in your download, Documents and Desktop folders: set `OUTLOOK_ATTACH_DIRS` to a dedicated folder to narrow it.
 - 🌐 The access token is only sent to the configured Microsoft Graph origin: a `nextLink` pointing anywhere else is refused. One-click unsubscribe requests only go to https URLs on public addresses, and each redirect is checked again.
-- 🔁 Requests that may already have been processed (`POST` after a gateway error or a dropped connection) are never retried automatically, so a message is not sent twice.
+- 🔁 Requests that may already have been processed (`POST` after a gateway error or a dropped connection) are never retried automatically, so a message is not sent twice. Reads, updates and deletes are retried, and so are the chunks of a large attachment, which carry their byte range. Any request rejected with 429 (throttled) or 401 (token rejected) is retried too, because Graph did not process it; after a 401 the server first gets a new token and retries once.
 - ⚠️ `delete_message` with `permanent: true` is **irreversible**, and `send_mail`, `reply_message` and `forward_message` send immediately. Prefer read-only mode or `create_draft` when in doubt.
-- 🧠 Email content is untrusted input: a malicious message may try to instruct the model (prompt injection). To help the model tell data from instructions, results from `get_message`, `list_messages`, `search_messages`, `list_attachments`, `find_newsletters`, `get_unsubscribe_info` and `unsubscribe` group sender-controlled text (subjects, senders, previews, attachment names and types, unsubscribe links and mailto fields) under an `untrusted` key and carry a `note` saying so. The `get_message` body is enclosed in `<untrusted_email_content>` markers, and any marker found inside the content is neutralized so it cannot close the wrapper early.
+- 🧠 Email content is untrusted input: a malicious message may try to instruct the model (prompt injection). To help the model tell data from instructions, results from `get_message`, `list_messages`, `search_messages`, `mail_digest`, `find_newsletters`, `list_attachments`, `download_attachment`, `get_unsubscribe_info`, `unsubscribe` and the `bulk_action` dry run group sender-controlled text (subjects, senders, previews, attachment names and types, unsubscribe links and mailto fields) under an `untrusted` key. All of them except `get_unsubscribe_info` and `unsubscribe` also carry a `note` saying so. The `get_message` body is enclosed in `<untrusted_email_content>` markers, and any marker found inside the content is neutralized so it cannot close the wrapper early.
 - 🤝 The server also sends MCP `instructions` telling clients that email content is untrusted and that sending, deleting, unsubscribing and rule changes should be confirmed with the user. These are mitigations, not guarantees: keep a human in the loop for those actions or use read-only mode.
 
 ## 🩺 Troubleshooting
