@@ -36,6 +36,7 @@ export const accountTools: ToolDef[] = [
     description: 'Sign out: removes the cached account and deletes the local token cache file.',
     schema: {},
     mutating: false,
+    changesLocalState: true,
     async handler(_a, { auth }) {
       return { state: 'signed_out', ...(await auth.logout()) };
     },

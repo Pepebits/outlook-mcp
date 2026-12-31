@@ -24,13 +24,15 @@ function header(headers: Header[], name: string): string | undefined {
 
 export function parseMailto(uri: string): MailtoTarget | null {
   let url: URL;
+  let address: string;
   try {
     url = new URL(uri);
+    if (url.protocol !== 'mailto:') return null;
+    // Throws on malformed percent-encoding, which a sender can put in the header.
+    address = decodeURIComponent(url.pathname);
   } catch {
     return null;
   }
-  if (url.protocol !== 'mailto:') return null;
-  const address = decodeURIComponent(url.pathname);
   if (!address.includes('@')) return null;
   return {
     address,

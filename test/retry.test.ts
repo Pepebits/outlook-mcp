@@ -29,6 +29,21 @@ describe('GraphClient', () => {
     const err = await c.get('/me').catch((e) => e);
     expect(mapGraphError(err)).toBeInstanceOf(AuthRequiredError);
   });
+  it('retries once with a new token after a 401, also for POST', async () => {
+    const f = vi.fn().mockResolvedValueOnce(json(401, {})).mockResolvedValueOnce(json(200, { ok: 1 }));
+    let token = 'old';
+    const onUnauthorized = vi.fn(() => void (token = 'new'));
+    const c = new GraphClient(async () => token, 'https://g.test/v1.0', { fetch: f as any, maxRetries: 0, onUnauthorized });
+    expect(await c.post('/me/sendMail', {})).toEqual({ ok: 1 });
+    expect(onUnauthorized).toHaveBeenCalledWith('old');
+    expect(f.mock.calls.map((x) => x[1].headers.Authorization)).toEqual(['Bearer old', 'Bearer new']);
+  });
+  it('gives up when the new token is rejected too', async () => {
+    const f = vi.fn().mockImplementation(async () => json(401, {}));
+    const c = new GraphClient(async () => 'tok', 'https://g.test/v1.0', { fetch: f as any, onUnauthorized: () => {} });
+    await expect(c.get('/me')).rejects.toMatchObject({ status: 401 });
+    expect(f).toHaveBeenCalledTimes(2);
+  });
   it('passes a same-origin nextLink through unchanged and returns undefined on 204', async () => {
     const f = vi.fn().mockResolvedValueOnce(json(200, { value: [] })).mockResolvedValueOnce(new Response(null, { status: 204 }));
     const { c } = client(f);

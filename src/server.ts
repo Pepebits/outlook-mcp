@@ -20,7 +20,7 @@ export async function startServer(cfg: Config): Promise<void> {
   console.log = console.error;
 
   const auth = new AuthSession(cfg);
-  const graph = new GraphClient(auth.getToken, cfg.graphBaseUrl, { readOnly: cfg.readOnly });
+  const graph = new GraphClient(auth.getToken, cfg.graphBaseUrl, { readOnly: cfg.readOnly, onUnauthorized: auth.invalidateToken });
   const server = new McpServer({ name: 'outlook-mcp', version: VERSION }, { instructions: SERVER_INSTRUCTIONS });
   const names = registerAllTools(server, { graph, cfg, auth });
 

@@ -1,5 +1,5 @@
 import fs from 'node:fs/promises';
-import { MAX_RETRY_AFTER_MS } from '../graph/client.js';
+import { MAX_RETRY_AFTER_MS, describeNetworkError } from '../graph/client.js';
 
 /** Chunk size for upload sessions: 12 x 320 KiB (Graph requires a multiple of 320 KiB). */
 export const UPLOAD_CHUNK_BYTES = 12 * 320 * 1024;
@@ -18,7 +18,8 @@ const defaultSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 /**
  * Streams a local file to a pre-authenticated Graph upload session URL, one chunk at a time
  * (the file is never fully loaded in memory). The uploadUrl already carries its own
- * authorization, so no Authorization header is sent. Retries a chunk on 429/5xx.
+ * authorization, so no Authorization header is sent. Retries a chunk on 429/5xx
+ * and on network errors or timeouts.
  */
 export async function uploadFileInChunks(uploadUrl: string, filePath: string, size: number, opts: UploadOptions = {}): Promise<void> {
   const chunkBytes = opts.chunkBytes ?? UPLOAD_CHUNK_BYTES;
@@ -40,7 +41,16 @@ export async function uploadFileInChunks(uploadUrl: string, filePath: string, si
         'Content-Type': 'application/octet-stream',
       };
       for (let attempt = 1; ; attempt++) {
-        const res = await fetch(uploadUrl, { method: 'PUT', headers, body: chunk, signal: AbortSignal.timeout(CHUNK_TIMEOUT_MS) });
+        let res: Response;
+        try {
+          res = await fetch(uploadUrl, { method: 'PUT', headers, body: chunk, signal: AbortSignal.timeout(CHUNK_TIMEOUT_MS) });
+        } catch (err) {
+          if (attempt < MAX_CHUNK_ATTEMPTS) {
+            await sleep(500 * 2 ** (attempt - 1));
+            continue;
+          }
+          throw new Error(`Upload failed (${describeNetworkError(err)}) at bytes ${start}-${start + length - 1}.`);
+        }
         if (res.ok) break;
         if (RETRY_STATUS.has(res.status) && attempt < MAX_CHUNK_ATTEMPTS) {
           const ra = Number(res.headers.get('Retry-After'));
