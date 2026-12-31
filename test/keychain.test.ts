@@ -408,14 +408,15 @@ describe('clearTokenStore', () => {
       const cfg = parseConfig({ OUTLOOK_TOKEN_STORE: 'file', OUTLOOK_TOKEN_CACHE: path.join(dir, 't.json') });
       await fs.writeFile(cfg.tokenCachePath, '{}');
       const f = fakeSecurity();
-      f.store.set(`outlook-mcp|${cfg.tokenCachePath}`, 'chunks:1');
-      f.store.set(`outlook-mcp|${cfg.tokenCachePath}#0`, 'eA==');
+      const account = keychainAccount(cfg.tokenCachePath); // hashed on Windows, where the path has backslashes
+      f.store.set(`outlook-mcp|${account}`, 'chunks:1');
+      f.store.set(`outlook-mcp|${account}#0`, 'eA==');
       await clearTokenStore(cfg, { platform: 'darwin', hasSecretTool: false }, f.exec);
       expect(f.store.size).toBe(0);
       expect(await exists(cfg.tokenCachePath)).toBe(false);
 
       f.hook.fn = (args) => (args[0] === 'delete-generic-password' ? { code: 1, stdout: '', stderr: 'denied' } : undefined);
-      f.store.set(`outlook-mcp|${cfg.tokenCachePath}`, 'chunks:1');
+      f.store.set(`outlook-mcp|${account}`, 'chunks:1');
       await expect(clearTokenStore(cfg, { platform: 'darwin', hasSecretTool: false }, f.exec)).rejects.toThrow('denied');
       // Platforms without a keychain just clear the file.
       await clearTokenStore(cfg, { platform: 'win32', hasSecretTool: false }, f.exec);
