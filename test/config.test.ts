@@ -26,7 +26,12 @@ describe('parseConfig', () => {
 });
 
 describe('default user directories', () => {
-  const plat = (platform: NodeJS.Platform, files: Record<string, string> = {}) => ({ platform, home: '/home/ana', readFile: (p: string) => files[p] });
+  // The fake files use POSIX paths; on a Windows host path.join produces backslashes.
+  const plat = (platform: NodeJS.Platform, files: Record<string, string> = {}) => ({
+    platform,
+    home: '/home/ana',
+    readFile: (p: string) => files[p.replaceAll('\\', '/')],
+  });
 
   it('uses localized XDG user dirs on Linux and ignores dirs set to $HOME', () => {
     const dirs = `# comment\nXDG_DOWNLOAD_DIR="$HOME/Descargas"\nXDG_DOCUMENTS_DIR="$HOME/Documentos"\nXDG_DESKTOP_DIR="$HOME"\n`;
